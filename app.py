@@ -9,8 +9,8 @@ from flask import Flask, request, jsonify, render_template_string, session
 app = Flask(__name__)
 app.secret_key = os.environ.get("FLASK_SECRET_KEY", "netmaster_studio_secret_2026")
 
-DB_PATH = "netmaster_studio.db"
-QUESTIONS_FILE = "savollar.txt"
+DB_PATH = os.environ.get("DB_PATH", "netmaster_studio.db")
+QUESTIONS_FILE = os.environ.get("QUESTIONS_FILE", "savollar.txt")
 
 TOPICS = [
     "1. Tarmoq Asoslari: PAN, LAN, MAN, WAN",
@@ -422,11 +422,17 @@ def load_questions():
             for line in f:
                 parts = line.rstrip("\n").split("|")
                 if len(parts) >= 8:
+                    try:
+                        corr_idx = int(parts[6])
+                        if corr_idx not in (0, 1, 2, 3):
+                            corr_idx = 0
+                    except ValueError:
+                        corr_idx = 0
                     q_obj = {
                         "topic": parts[0],
                         "question": clean_question_text(parts[1]),
                         "options": [parts[2], parts[3], parts[4], parts[5]],
-                        "correct": int(parts[6]),
+                        "correct": corr_idx,
                         "sql_answer": parts[7]
                     }
                     if parts[0] in QUESTIONS_BY_TOPIC:
@@ -451,6 +457,8 @@ load_questions()
 def get_db():
     conn = sqlite3.connect(DB_PATH, timeout=15)
     conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
     return conn
 
 def init_db():
@@ -509,6 +517,10 @@ def init_db():
     conn.close()
 
 init_db()
+
+@app.route("/health", methods=["GET"])
+def health_check():
+    return jsonify({"status": "ok", "questions_loaded": len(ALL_QUESTIONS)}), 200
 
 @app.route("/api/teacher/status", methods=["GET"])
 def api_teacher_status():
@@ -602,21 +614,19 @@ def api_calc_subnet():
 
 def build_typing_blanks(ans_text: str):
     typing_prompts = [
-        ("HTTPS protokoli standart holatda ", ["443"], " portida ishlaydi."),
-        ("SSH xavfsiz ulanish protokoli ", ["22"], " TCP portidan foydalanadi."),
-        ("Domen nomlarini IP-manzilga o'giruvchi ", ["DNS"], " xizmati ", ["53"], " portida ishlaydi."),
-        ("OSI modelining 3-qatlami (Network) ma'lumot birligi ", ["PACKET"], " deb ataladi."),
-        ("OSI modelining 2-qatlami (Data Link) ma'lumot birligi ", ["FRAME"], " deb ataladi."),
-        ("IP-manzil orqali qurilmaning fizik MAC-manzilini topuvchi protokol ", ["ARP"], " hisoblanadi."),
-        ("TCP ulanish o'rnatishda 3-Way Handshake: SYN -> ", ["SYN-ACK"], " -> ACK ketma-ketligidan foydalanadi."),
-        ("DHCP serverdan IP olish bosqichlari: Discover -> ", ["OFFER"], " -> Request -> ", ["ACK"], "."),
-        ("IPv6 manzili jami ", ["128"], " bit uzunlikka ega va Loopback manzili ", ["::1"], " ko'rinishida yoziladi."),
-        ("Switch portlarida VLAN teglarini uzatish uchun IEEE ", ["802.1Q"], " standarti qo'llaniladi.")
+        (["HTTPS protokoli standart holatda ", " portida ishlaydi."], ["443"]),
+        (["SSH xavfsiz ulanish protokoli ", " TCP portidan foydalanadi."], ["22"]),
+        (["Domen nomlarini IP-manzilga o'giruvchi ", " xizmati ", " portida ishlaydi."], ["DNS", "53"]),
+        (["OSI modelining 3-qatlami (Network) ma'lumot birligi ", " deb ataladi."], ["PACKET"]),
+        (["OSI modelining 2-qatlami (Data Link) ma'lumot birligi ", " deb ataladi."], ["FRAME"]),
+        (["IP-manzil orqali qurilmaning fizik MAC-manzilini topuvchi protokol ", " hisoblanadi."], ["ARP"]),
+        (["TCP ulanish o'rnatishda 3-Way Handshake: SYN -> ", " -> ACK ketma-ketligidan foydalanadi."], ["SYN-ACK"]),
+        (["DHCP serverdan IP olish bosqichlari: Discover -> ", " -> Request -> ", "."], ["OFFER", "ACK"]),
+        (["IPv6 manzili jami ", " bit uzunlikka ega va Loopback manzili ", " ko'rinishida yoziladi."], ["128", "::1"]),
+        (["Switch portlarida VLAN teglarini uzatish uchun IEEE ", " standarti qo'llaniladi."], ["802.1Q"])
     ]
-    p_before, answers, p_after = random.choice(typing_prompts)
-    if len(answers) == 1:
-        return {"parts": [p_before, p_after], "answers": answers}
-    return {"parts": [p_before, " portida ishlaydi / ", p_after], "answers": answers}
+    parts, answers = random.choice(typing_prompts)
+    return {"parts": parts, "answers": answers}
 
 def build_bug_fixer_item():
     bugs = [
@@ -2716,13 +2726,13 @@ function pickMatchRight(rightId) {
     matchLeftSelected = null;
 
     if (matchMatchedIds.size === 4) {
+      gameLocked = true;
       if (gameTimeMode === 'total') {
         totalGameAnswers[gameIdx] = { isCorrect: true };
         document.getElementById('gameFeedback').innerHTML = `<div class="success-banner">✅ Barcha juftliklar to'g'ri moslashtirildi!</div>`;
         renderGameTotalNav();
         return;
       }
-      gameLocked = true;
       clearInterval(gameInterval);
       gameCorrect++;
       document.getElementById('gameFeedback').innerHTML = `<div class="success-banner">✅ Barcha juftliklar to'g'ri moslashtirildi!</div>`;
